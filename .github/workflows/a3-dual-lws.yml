@@ -74,21 +74,19 @@ jobs:
           trap 'rm -f "$KUBECONFIG"' EXIT
           printf '%s' "$REPO_KUBECONFIG_B64" | base64 -d > "$KUBECONFIG"
           unset REPO_KUBECONFIG_B64
-          printf 'proxy_env HTTP_PROXY=%s HTTPS_PROXY=%s NO_PROXY=%s\n' "${HTTP_PROXY:-${http_proxy:-unset}}" "${HTTPS_PROXY:-${https_proxy:-unset}}" "${NO_PROXY:-${no_proxy:-unset}}"
+          cluster_name="$(kubectl config view --minify -o jsonpath='{.clusters[0].name}')"
+          orig_server="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
+          ctx_ns="$(kubectl config view --minify -o jsonpath='{.contexts[0].context.namespace}')"
+          kubectl config set-cluster "$cluster_name" --server="https://172.22.3.30:5443"
           server_url="$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')"
-          printf 'kubeconfig_server=%s\n' "$server_url"
-          echo '=== Running verify-a3-auth.sh with Squid proxy bypassed ==='
-          if env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY bash "$RUNNER_TEMP/verify-a3-auth.sh"; then
+          printf 'kubeconfig_orig_server=%s overridden_server=%s context_ns=%s\n' "$orig_server" "$server_url" "${ctx_ns:-unset}"
+          if bash "$RUNNER_TEMP/verify-a3-auth.sh"; then
             echo 'Explicit repository kubeconfig LWS server-side create dry-run: ACCEPTED'
           else
-            echo '=== Direct (no-proxy) connectivity diagnostic ==='
+            echo '=== Internal API server connectivity diagnostic ==='
             if command -v curl >/dev/null 2>&1; then
-              curl -skv --noproxy '*' --max-time 8 "${server_url}/version" 2>&1 | head -n 40 || true
+              curl -skv --max-time 8 "${server_url}/version" 2>&1 | head -n 50 || true
             fi
-            env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY kubectl -v=6 --request-timeout=10s auth whoami 2>&1 || true
-            echo '=== Proxied (with Squid) connectivity diagnostic ==='
-            if command -v curl >/dev/null 2>&1; then
-              curl -skv --max-time 8 "${server_url}/version" 2>&1 | head -n 40 || true
-            fi
+            kubectl -v=6 --request-timeout=10s auth whoami 2>&1 || true
             exit 1
           fi
